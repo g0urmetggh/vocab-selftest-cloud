@@ -1,0 +1,4 @@
+interface:
+  display_name: "词表图片自测"
+  short_description: "把日语或英语词表图片变成随机遮词自测表，支持逐条揭晓和圆形勾选记录"
+  default_prompt: "使用 $vocab-selftest 把这张词表图片做成自测表，先问我遮住中文意思还是外语。"
