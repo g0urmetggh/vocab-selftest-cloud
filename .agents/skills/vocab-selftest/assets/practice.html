@@ -1,0 +1,155 @@
+<section id="__VOCAB_ROOT__" lang="zh-CN" aria-label="词表自测">
+  <h2 data-title></h2>
+  <div class="vocab-tools">
+    <button type="button" data-shuffle>重新打乱</button>
+    <span data-status role="status" aria-live="polite"></span>
+  </div>
+  <table>
+    <colgroup><col style="width:42%"><col style="width:42%"><col style="width:16%"></colgroup>
+    <thead><tr><th scope="col" data-foreign-title>外语</th><th scope="col">中文意思</th><th scope="col">记录</th></tr></thead>
+    <tbody data-rows></tbody>
+  </table>
+</section>
+<style>
+  #__VOCAB_ROOT__ { color-scheme:light dark; color:CanvasText; width:100%; min-width:0; }
+  #__VOCAB_ROOT__ h2, #__VOCAB_ROOT__ th, #__VOCAB_ROOT__ td,
+  #__VOCAB_ROOT__ .vocab-text { color:CanvasText; -webkit-text-fill-color:CanvasText; }
+  #__VOCAB_ROOT__ .vocab-tools { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
+  #__VOCAB_ROOT__ table { width:100%; table-layout:fixed; border-collapse:collapse; }
+  #__VOCAB_ROOT__ th, #__VOCAB_ROOT__ td { text-align:start; vertical-align:middle; padding:12px 4px; overflow-wrap:anywhere; border-bottom:1px solid color-mix(in srgb, CanvasText 20%, Canvas); }
+  #__VOCAB_ROOT__ th { font-weight:500; }
+  #__VOCAB_ROOT__ button { appearance:none; font:inherit; color:ButtonText; -webkit-text-fill-color:ButtonText; background:ButtonFace; border:1px solid color-mix(in srgb, CanvasText 20%, Canvas); border-radius:8px; padding:8px 10px; min-height:44px; max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+  #__VOCAB_ROOT__ .vocab-answer { display:grid; gap:8px; justify-items:start; min-width:0; }
+  #__VOCAB_ROOT__ [hidden] { display:none !important; }
+  #__VOCAB_ROOT__ .vocab-record { display:flex; align-items:center; justify-content:center; min-width:44px; min-height:44px; }
+  #__VOCAB_ROOT__ .vocab-check { appearance:none; -webkit-appearance:none; box-sizing:border-box; width:26px; height:26px; flex:0 0 26px; border:2px solid GrayText; border-radius:50%; margin:0; display:grid; place-content:center; background:Canvas; }
+  #__VOCAB_ROOT__ .vocab-check:checked { border-color:Highlight; background:Highlight; }
+  #__VOCAB_ROOT__ .vocab-check:checked::after { content:""; width:6px; height:11px; border:solid HighlightText; border-width:0 2px 2px 0; transform:translateY(-1px) rotate(45deg); }
+  #__VOCAB_ROOT__ button:focus-visible, #__VOCAB_ROOT__ .vocab-check:focus-visible { outline:2px solid Highlight; outline-offset:3px; }
+  #__VOCAB_ROOT__ th:last-child { text-align:center; }
+  @media (forced-colors:active) { #__VOCAB_ROOT__ .vocab-check { appearance:auto; } }
+</style>
+<script type="application/json" id="__VOCAB_ROOT__-data">__VOCAB_CONFIG__</script>
+<script>
+(() => {
+  const root = document.getElementById('__VOCAB_ROOT__');
+  const config = JSON.parse(document.getElementById('__VOCAB_ROOT__-data').textContent);
+  const entries = new Map(config.entries.map(entry => [entry.id, entry]));
+  const ids = [...entries.keys()];
+  const key = `vocab-selftest:v1:${config.dataset}`;
+  const rows = root.querySelector('[data-rows]');
+  const status = root.querySelector('[data-status]');
+  root.querySelector('[data-title]').textContent = config.title;
+  root.querySelector('[data-foreign-title]').textContent = ({ja:'日语',en:'英语',mixed:'外语'})[config.language];
+  let order = [], shown = new Set(), checked = new Set();
+  function shuffled(previous) {
+    const next = [...ids];
+    for (let i = next.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [next[i], next[j]] = [next[j], next[i]];
+    }
+    if (next.length > 1 && next.every((id, i) => id === previous[i])) [next[0], next[1]] = [next[1], next[0]];
+    return next;
+  }
+  function valid(state) {
+    return state && state.version === 1 && state.dataset === config.dataset &&
+      ['chinese','foreign'].includes(state.hide) && Array.isArray(state.order) &&
+      state.order.length === ids.length && new Set(state.order).size === ids.length &&
+      state.order.every(id => entries.has(id)) &&
+      ['shown','checked'].every(field => Array.isArray(state[field]) && state[field].every(id => entries.has(id)));
+  }
+  function readLocal() {
+    try { return JSON.parse(localStorage.getItem(key)); } catch (_) { return null; }
+  }
+  function persist() {
+    const snapshot = {version:1,dataset:config.dataset,hide:config.hide,order:[...order],shown:[...shown],checked:[...checked]};
+    // Inline hosts own durable state. Standalone files use browser storage when allowed.
+    if (window.openai && typeof window.openai.setWidgetState === 'function') {
+      try {
+        Promise.resolve(window.openai.setWidgetState({
+          modelContent:{exercise:config.dataset,hide:config.hide,checkedCount:checked.size},
+          privateContent:snapshot
+        })).catch(() => {});
+      } catch (_) {}
+    } else {
+      try { localStorage.setItem(key,JSON.stringify(snapshot)); } catch (_) {}
+    }
+  }
+  function updateStatus() { status.textContent = `已显示 ${shown.size} / ${ids.length} · 已勾选 ${checked.size} / ${ids.length}`; }
+  function textSpan(value, lang) {
+    const span = document.createElement('span');
+    span.className = 'vocab-text';
+    span.textContent = value;
+    if (lang !== 'mixed') span.lang = lang;
+    return span;
+  }
+  function render() {
+    rows.replaceChildren();
+    order.forEach(id => {
+      const entry = entries.get(id);
+      const tr = document.createElement('tr');
+      tr.dataset.entryId = id;
+      const foreign = document.createElement('td');
+      const chinese = document.createElement('td');
+      const record = document.createElement('td');
+      const hiddenCell = config.hide === 'chinese' ? chinese : foreign;
+      const openCell = config.hide === 'chinese' ? foreign : chinese;
+      openCell.append(config.hide === 'chinese' ? textSpan(entry.foreign,entry.language) : textSpan(entry.chinese,'zh-CN'));
+      const answer = document.createElement('div');
+      answer.className = 'vocab-answer';
+      const meaning = textSpan('',config.hide === 'chinese' ? 'zh-CN' : entry.language);
+      meaning.id = root.id + '-answer-' + ids.indexOf(id);
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.setAttribute('aria-controls',meaning.id);
+      const side = config.hide === 'chinese' ? '中文' : ({ja:'日语',en:'英语',mixed:'外语'})[entry.language];
+      function updateAnswer() {
+        const visible = shown.has(id);
+        meaning.hidden = !visible;
+        meaning.textContent = visible ? entry[config.hide] : '';
+        toggle.textContent = `${visible ? '遮住' : '显示'}${side}`;
+        toggle.setAttribute('aria-expanded',String(visible));
+        // Do not expose the hidden answer through an accessible name or tooltip.
+        toggle.setAttribute('aria-label',`${visible ? '遮住' : '显示'}第${order.indexOf(id)+1}条的${side}`);
+      }
+      toggle.addEventListener('click',() => {
+        if (shown.has(id)) shown.delete(id); else shown.add(id);
+        updateAnswer(); updateStatus(); persist();
+      });
+      updateAnswer();
+      answer.append(meaning,toggle);
+      hiddenCell.append(answer);
+      const label = document.createElement('label');
+      label.className = 'vocab-record';
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.className = 'vocab-check';
+      check.checked = checked.has(id);
+      check.setAttribute('aria-label',`记录第${order.indexOf(id)+1}条`);
+      check.addEventListener('change',() => {
+        if (check.checked) checked.add(id); else checked.delete(id);
+        updateStatus(); persist();
+      });
+      label.append(check); record.append(label);
+      tr.append(foreign,chinese,record); rows.append(tr);
+    });
+    updateStatus();
+  }
+  function restore(state) {
+    if (valid(state)) {
+      order = [...state.order]; checked = new Set(state.checked);
+      shown = new Set(state.hide === config.hide ? state.shown : []);
+    } else { order = shuffled([]); shown = new Set(); checked = new Set(); }
+    render();
+  }
+  root.querySelector('[data-shuffle]').addEventListener('click',() => {
+    order = shuffled(order); shown.clear(); render(); persist();
+  });
+  window.addEventListener('openai:set_globals',event => {
+    const globals = event.detail && event.detail.globals;
+    if (globals && Object.prototype.hasOwnProperty.call(globals,'widgetState')) restore(globals.widgetState && globals.widgetState.privateContent);
+  });
+  const host = window.openai;
+  restore(host && typeof host.setWidgetState === 'function' ? host.widgetState && host.widgetState.privateContent : readLocal());
+})();
+</script>
