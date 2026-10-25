@@ -2,7 +2,10 @@
   <h2 data-title></h2>
   <div class="vocab-tools">
     <button type="button" data-shuffle>重新打乱</button>
+    <button type="button" data-clear>清空记录</button>
+    <button type="button" data-checked-first aria-pressed="false">已勾选提前</button>
     <span data-status role="status" aria-live="polite"></span>
+    <span data-save-status role="status" aria-live="polite" hidden></span>
   </div>
   <table>
     <colgroup><col style="width:42%"><col style="width:42%"><col style="width:16%"></colgroup>
@@ -26,6 +29,7 @@
   #__VOCAB_ROOT__ .vocab-check:checked { border-color:Highlight; background:Highlight; }
   #__VOCAB_ROOT__ .vocab-check:checked::after { content:""; width:6px; height:11px; border:solid HighlightText; border-width:0 2px 2px 0; transform:translateY(-1px) rotate(45deg); }
   #__VOCAB_ROOT__ button:focus-visible, #__VOCAB_ROOT__ .vocab-check:focus-visible { outline:2px solid Highlight; outline-offset:3px; }
+  #__VOCAB_ROOT__ [data-checked-first][aria-pressed="true"] { background:Highlight; color:HighlightText; -webkit-text-fill-color:HighlightText; }
   #__VOCAB_ROOT__ th:last-child { text-align:center; }
   @media (forced-colors:active) { #__VOCAB_ROOT__ .vocab-check { appearance:auto; } }
 </style>
@@ -39,9 +43,13 @@
   const key = `vocab-selftest:v1:${config.dataset}`;
   const rows = root.querySelector('[data-rows]');
   const status = root.querySelector('[data-status]');
+  const saveStatus = root.querySelector('[data-save-status]');
+  const clearButton = root.querySelector('[data-clear]');
+  const firstButton = root.querySelector('[data-checked-first]');
   root.querySelector('[data-title]').textContent = config.title;
   root.querySelector('[data-foreign-title]').textContent = ({ja:'日语',en:'英语',mixed:'外语'})[config.language];
   let order = [], shown = new Set(), checked = new Set();
+  let checkedFirst = false, updatedAt = 0, hasSnapshot = false;
   function shuffled(previous) {
     const next = [...ids];
     for (let i = next.length - 1; i > 0; i--) {
@@ -52,30 +60,42 @@
     return next;
   }
   function valid(state) {
-    return state && state.version === 1 && state.dataset === config.dataset &&
+    return state && [1,2].includes(state.version) && state.dataset === config.dataset &&
       ['chinese','foreign'].includes(state.hide) && Array.isArray(state.order) &&
       state.order.length === ids.length && new Set(state.order).size === ids.length &&
       state.order.every(id => entries.has(id)) &&
+      (state.version === 1 || (Number.isFinite(state.updatedAt) && state.updatedAt >= 0 && typeof state.checkedFirst === 'boolean')) &&
       ['shown','checked'].every(field => Array.isArray(state[field]) && state[field].every(id => entries.has(id)));
   }
+  function unwrap(value) { return value && Object.prototype.hasOwnProperty.call(value,'privateContent') ? value.privateContent : value; }
+  function timestamp(state) { return state && state.version === 2 ? state.updatedAt : 0; }
   function readLocal() {
     try { return JSON.parse(localStorage.getItem(key)); } catch (_) { return null; }
   }
   function persist() {
-    const snapshot = {version:1,dataset:config.dataset,hide:config.hide,order:[...order],shown:[...shown],checked:[...checked]};
-    // Inline hosts own durable state. Standalone files use browser storage when allowed.
+    updatedAt = Math.max(Date.now(), updatedAt + 1);
+    hasSnapshot = true;
+    const snapshot = {version:2,dataset:config.dataset,hide:config.hide,order:[...order],shown:[...shown],checked:[...checked],checkedFirst,updatedAt};
+    // Keep the v1 storage key and entry IDs so existing records migrate in place.
+    // Save locally even when a host API exists; one unavailable store must not disable the other.
+    let localSaved = false;
+    try { localStorage.setItem(key,JSON.stringify(snapshot)); localSaved = true; } catch (_) {}
+    const showSaveFailure = () => { saveStatus.hidden = false; saveStatus.textContent = '记录未能保存，当前页面仍可使用'; };
+    saveStatus.hidden = true;
     if (window.openai && typeof window.openai.setWidgetState === 'function') {
       try {
         Promise.resolve(window.openai.setWidgetState({
           modelContent:{exercise:config.dataset,hide:config.hide,checkedCount:checked.size},
           privateContent:snapshot
-        })).catch(() => {});
-      } catch (_) {}
-    } else {
-      try { localStorage.setItem(key,JSON.stringify(snapshot)); } catch (_) {}
-    }
+        })).catch(() => { if (!localSaved && updatedAt === snapshot.updatedAt) showSaveFailure(); });
+      } catch (_) { if (!localSaved) showSaveFailure(); }
+    } else if (!localSaved) showSaveFailure();
   }
-  function updateStatus() { status.textContent = `已显示 ${shown.size} / ${ids.length} · 已勾选 ${checked.size} / ${ids.length}`; }
+  function updateStatus() {
+    status.textContent = `已显示 ${shown.size} / ${ids.length} · 已勾选 ${checked.size} / ${ids.length}`;
+    clearButton.disabled = checked.size === 0;
+    firstButton.setAttribute('aria-pressed',String(checkedFirst));
+  }
   function textSpan(value, lang) {
     const span = document.createElement('span');
     span.className = 'vocab-text';
@@ -83,9 +103,11 @@
     if (lang !== 'mixed') span.lang = lang;
     return span;
   }
-  function render() {
+  function render(focusId) {
     rows.replaceChildren();
-    order.forEach(id => {
+    const displayOrder = checkedFirst ? [...order.filter(id => checked.has(id)),...order.filter(id => !checked.has(id))] : order;
+    let focusCheck;
+    displayOrder.forEach((id,position) => {
       const entry = entries.get(id);
       const tr = document.createElement('tr');
       tr.dataset.entryId = id;
@@ -110,7 +132,7 @@
         toggle.textContent = `${visible ? '遮住' : '显示'}${side}`;
         toggle.setAttribute('aria-expanded',String(visible));
         // Do not expose the hidden answer through an accessible name or tooltip.
-        toggle.setAttribute('aria-label',`${visible ? '遮住' : '显示'}第${order.indexOf(id)+1}条的${side}`);
+        toggle.setAttribute('aria-label',`${visible ? '遮住' : '显示'}第${position+1}条的${side}`);
       }
       toggle.addEventListener('click',() => {
         if (shown.has(id)) shown.delete(id); else shown.add(id);
@@ -125,31 +147,54 @@
       check.type = 'checkbox';
       check.className = 'vocab-check';
       check.checked = checked.has(id);
-      check.setAttribute('aria-label',`记录第${order.indexOf(id)+1}条`);
+      check.setAttribute('aria-label',`记录第${position+1}条`);
       check.addEventListener('change',() => {
+        const keepFocus = document.activeElement === check && check.matches(':focus-visible');
         if (check.checked) checked.add(id); else checked.delete(id);
-        updateStatus(); persist();
+        if (checkedFirst) render(keepFocus ? id : undefined); else updateStatus();
+        persist();
       });
+      if (focusId === id) focusCheck = check;
       label.append(check); record.append(label);
       tr.append(foreign,chinese,record); rows.append(tr);
     });
     updateStatus();
+    if (focusCheck) focusCheck.focus({preventScroll:true});
   }
   function restore(state) {
     if (valid(state)) {
       order = [...state.order]; checked = new Set(state.checked);
       shown = new Set(state.hide === config.hide ? state.shown : []);
-    } else { order = shuffled([]); shown = new Set(); checked = new Set(); }
+      checkedFirst = state.checkedFirst === true;
+      updatedAt = timestamp(state); hasSnapshot = true;
+    } else { order = shuffled([]); shown = new Set(); checked = new Set(); checkedFirst = false; }
     render();
+  }
+  function receive(state) {
+    // A delayed empty or stale host event must not erase a newer local check or clear action.
+    if (!valid(state) || (hasSnapshot && timestamp(state) <= updatedAt)) return;
+    restore(state);
   }
   root.querySelector('[data-shuffle]').addEventListener('click',() => {
     order = shuffled(order); shown.clear(); render(); persist();
   });
+  clearButton.addEventListener('click',() => {
+    checked.clear(); render(); persist();
+  });
+  firstButton.addEventListener('click',() => {
+    checkedFirst = !checkedFirst; render(); persist();
+  });
   window.addEventListener('openai:set_globals',event => {
     const globals = event.detail && event.detail.globals;
-    if (globals && Object.prototype.hasOwnProperty.call(globals,'widgetState')) restore(globals.widgetState && globals.widgetState.privateContent);
+    if (globals && Object.prototype.hasOwnProperty.call(globals,'widgetState')) receive(unwrap(globals.widgetState));
+  });
+  window.addEventListener('storage',event => {
+    if (event.key === key && event.newValue) {
+      try { receive(JSON.parse(event.newValue)); } catch (_) {}
+    }
   });
   const host = window.openai;
-  restore(host && typeof host.setWidgetState === 'function' ? host.widgetState && host.widgetState.privateContent : readLocal());
+  const candidates = [readLocal(),unwrap(host && host.widgetState)].filter(valid);
+  restore(candidates.reduce((latest,state) => !latest || timestamp(state) >= timestamp(latest) ? state : latest,null));
 })();
 </script>
